@@ -108,7 +108,8 @@ clusterctl clusters get <id>
 clusterctl clusters create --cluster-type <virtual|imported> [--name <name>] \
   [--parent-cluster-id <id>] [--kubeconfig <yaml>] [--gitops-repo-url <url>] \
   [--k8s-base-hostname <hostname>] [--kubeconfig-export-namespace <ns>] \
-  [--cluster-issuer-name <name>] [--ingress-class-name <name>]
+  [--cluster-issuer-name <name>] [--ingress-class-name <name>] \
+  [--cluster-blueprint-id <id>]                  # blueprint: virtual clusters only
 clusterctl clusters update <id> [--k8s-base-hostname <hostname>] \
   [--kubeconfig-export-namespace <ns>] [--cluster-issuer-name <name>] \
   [--ingress-class-name <name>] [--gitops-repo-url <url>] [--kubeconfig <yaml>]
@@ -122,6 +123,35 @@ clusterctl clusters expose <id>                  # expose a virtual cluster via 
 ```
 
 > **Note:** `clusters update` accepts only infrastructure-level fields. Cluster name and type cannot be changed after creation.
+
+### cluster-blueprints
+
+Alias: `blueprints`. `clusters get` and `clusters list --json` show `cluster_blueprint_id`.
+
+```bash
+clusterctl cluster-blueprints list
+clusterctl cluster-blueprints get <id>
+clusterctl cluster-blueprints create --name <name> --blueprint-type <managed|virtual> \
+  [--description <text>] [--region <region>] [--node-pools <json-array|@file>] \
+  [--addons <json-array|@file>] [--flux-controller-cpu-request <100m>] \
+  [--default-for-virtual-clusters] [--vcluster-default-values <json-object|@file>]
+clusterctl cluster-blueprints update <id> [same options] [--clear-vcluster-default-values]
+```
+
+On `update`, options that are not given are not sent, so the stored values stay unchanged.
+`--default-for-virtual-clusters=false` unmarks the default; `--clear-vcluster-default-values` sends `{}`.
+Invalid JSON, or JSON of the wrong top-level type, is rejected before any request is sent.
+
+Create a virtual blueprint with default vCluster values and mark it as the organization default,
+then create a cluster from it:
+
+```bash
+clusterctl cluster-blueprints create --name default-virtual --blueprint-type virtual \
+  --default-for-virtual-clusters \
+  --vcluster-default-values '{"controlPlane":{"backingStore":{"etcd":{"deploy":{"enabled":true}}}}}'
+clusterctl clusters create --cluster-type virtual --name my-vcluster \
+  --parent-cluster-id <parent-id> --cluster-blueprint-id <blueprint-id>
+```
 
 ### projects
 

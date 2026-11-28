@@ -16,6 +16,7 @@ import (
 	"github.com/dotdevlabs/ctlkit/pkg/version"
 
 	"github.com/dotdevlabs/clusterctl/cmd/auth"
+	"github.com/dotdevlabs/clusterctl/cmd/clusterblueprints"
 	"github.com/dotdevlabs/clusterctl/cmd/clusters"
 	"github.com/dotdevlabs/clusterctl/cmd/deployments"
 	"github.com/dotdevlabs/clusterctl/cmd/packages"
@@ -59,6 +60,7 @@ func buildConfig() root.BuildConfig {
 			secrets.NewCommand(),
 			status.NewCommand(),
 			templates.NewCommand(),
+			clusterblueprints.NewCommand(),
 		},
 		Workflows:      aiWorkflows(),
 		DefaultBaseURL: DefaultBaseURL,
@@ -227,6 +229,17 @@ func aiWorkflows() []airef.Workflow {
 				"clusterctl templates create --slug my-template --name \"My Template\" --inputs '[{\"key\":\"image\",\"type\":\"string\",\"required\":true}]'",
 				"clusterctl templates get <template-id>",
 				"clusterctl templates update <template-id> --description \"Updated description\"",
+			},
+		},
+		{
+			Name:        "Manage cluster blueprints and create a cluster from one",
+			Description: "Create a virtual blueprint with default vCluster Helm values and mark it as the organization default, update or clear those values, then create a virtual cluster from a blueprint.",
+			Steps: []string{
+				"clusterctl cluster-blueprints create --name default-virtual --blueprint-type virtual --default-for-virtual-clusters --vcluster-default-values '{\"controlPlane\":{\"backingStore\":{\"etcd\":{\"deploy\":{\"enabled\":true}}}}}'",
+				"clusterctl cluster-blueprints list",
+				"clusterctl cluster-blueprints get <blueprint-id>",
+				"clusterctl cluster-blueprints update <blueprint-id> --clear-vcluster-default-values",
+				"clusterctl clusters create --cluster-type virtual --name my-vcluster --parent-cluster-id <parent-id> --cluster-blueprint-id <blueprint-id>",
 			},
 		},
 	}

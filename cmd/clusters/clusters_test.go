@@ -1092,3 +1092,73 @@ func TestFluxBootstrapUsesSelfLink(t *testing.T) {
 		t.Errorf("expected POST to /api/v1/clusters/c1-canonical/flux_bootstrap, got: %s", mt.calls[1].URL.Path)
 	}
 }
+
+func TestCreateClusterBlueprintID(t *testing.T) {
+	for _, given := range []bool{true, false} {
+		mt := &mockTransport{responses: []mockResponse{{200, `{"data":{"type":"clusters","id":"c1","attributes":{"cluster_blueprint_id":"bp-1"}}}`}}}
+		ctx, out := buildCtx(t, mt, true)
+		cmd, _, err := clusters.NewCommand().Find([]string{"create"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.SetContext(ctx)
+		flags := []string{"--cluster-type", "virtual"}
+		if given {
+			flags = append(flags, "--cluster-blueprint-id", "bp-1")
+		}
+		if err := cmd.ParseFlags(flags); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.RunE(cmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Data struct {
+				Attributes map[string]any `json:"attributes"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(mt.calls[0].Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		v, present := body.Data.Attributes["cluster_blueprint_id"]
+		if present != given || (given && v != "bp-1") {
+			t.Fatalf("given=%v attrs=%v", given, body.Data.Attributes)
+		}
+		if !strings.Contains(out.String(), `"cluster_blueprint_id": "bp-1"`) {
+			t.Fatalf("output missing blueprint id: %s", out.String())
+		}
+	}
+}
+
+func TestClusterBlueprintIDRendering(t *testing.T) {
+	resource := `{"type":"clusters","id":"c1","attributes":{"cluster_blueprint_id":"bp-9"}}`
+	for _, operation := range []string{"get", "list"} {
+		data := resource
+		if operation == "list" {
+			data = "[" + resource + "]"
+		}
+		mt := &mockTransport{responses: []mockResponse{{200, `{"data":` + data + `}`}}}
+		ctx, out := buildCtx(t, mt, true)
+		cmd, _, err := clusters.NewCommand().Find([]string{operation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.SetContext(ctx)
+		if err := cmd.RunE(cmd, []string{"c1"}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), `"cluster_blueprint_id": "bp-9"`) {
+			t.Fatalf("%s output missing blueprint id: %s", operation, out.String())
+		}
+	}
+	mt := &mockTransport{responses: []mockResponse{{200, `{"data":` + resource + `}`}}}
+	ctx, out := buildCtx(t, mt, false)
+	cmd, _, _ := clusters.NewCommand().Find([]string{"get"})
+	cmd.SetContext(ctx)
+	if err := cmd.RunE(cmd, []string{"c1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "CLUSTER BLUEPRINT") || !strings.Contains(out.String(), "bp-9") {
+		t.Fatalf("table missing blueprint: %s", out.String())
+	}
+}
