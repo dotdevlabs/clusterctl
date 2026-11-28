@@ -283,6 +283,7 @@ components:
         cluster_issuer_name: { type: string, nullable: true }
         ingress_class_name: { type: string, nullable: true }
         vcluster_values: { type: object, nullable: true, additionalProperties: true }
+        cluster_blueprint_id: { type: string, nullable: true }
 
     ClusterResource:
       type: object
@@ -338,6 +339,7 @@ components:
                 cluster_issuer_name: { type: string }
                 ingress_class_name: { type: string }
                 vcluster_values: { type: object, nullable: true, additionalProperties: true }
+                cluster_blueprint_id: { type: string, description: "Optional; virtual clusters only" }
 
     ClusterUpdateRequest:
       type: object
@@ -738,6 +740,55 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TemplateInput"
+
+    ClusterBlueprintAttributes:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string, nullable: true }
+        blueprint_type: { type: string, enum: [managed, virtual] }
+        region: { type: string, nullable: true }
+        node_pools: { type: array, items: {} }
+        addons: { type: array, items: {} }
+        flux_controller_cpu_request: { type: string, nullable: true }
+        default_for_virtual_clusters:
+          type: boolean
+          description: "Only a virtual blueprint can be marked; one per organization"
+        vcluster_default_values:
+          type: object
+          additionalProperties: true
+          description: "Helm values for new vCluster deployments; an empty object clears it"
+
+    ClusterBlueprintResource:
+      type: object
+      required: [links]
+      properties:
+        type: { type: string, enum: [cluster_blueprints] }
+        id: { type: string }
+        links:
+          $ref: "#/components/schemas/ResourceLinks"
+        attributes:
+          $ref: "#/components/schemas/ClusterBlueprintAttributes"
+
+    ClusterBlueprintDocument:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: "#/components/schemas/ClusterBlueprintResource"
+
+    ClusterBlueprintListDocument:
+      type: object
+      required: [data, meta, links]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClusterBlueprintResource"
+        meta:
+          $ref: "#/components/schemas/ListMeta"
+        links:
+          $ref: "#/components/schemas/CollectionLinks"
 
     TemplateResource:
       type: object
@@ -2047,6 +2098,119 @@ paths:
           $ref: "#/components/responses/UnprocessableEntity"
 
   # ── Templates ────────────────────────────────────────────────────────────────
+  /cluster_blueprints:
+    get:
+      operationId: listClusterBlueprints
+      summary: List cluster blueprints
+      tags: [ClusterBlueprints]
+      parameters:
+        - name: page[number]
+          in: query
+          required: false
+          schema: { type: integer, default: 1, minimum: 1 }
+          description: Page number (1-indexed)
+        - name: page[size]
+          in: query
+          required: false
+          schema: { type: integer, default: 25, minimum: 1, maximum: 100 }
+          description: Number of records per page
+      responses:
+        "200":
+          description: Cluster blueprint list
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: "#/components/schemas/ClusterBlueprintListDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: createClusterBlueprint
+      summary: Create a cluster blueprint
+      tags: [ClusterBlueprints]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [type, attributes]
+                  properties:
+                    type: { type: string, enum: [cluster_blueprints] }
+                    attributes:
+                      allOf:
+                        - $ref: "#/components/schemas/ClusterBlueprintAttributes"
+                        - type: object
+                          required: [name, blueprint_type]
+      responses:
+        "201":
+          description: Created cluster blueprint
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: "#/components/schemas/ClusterBlueprintDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /cluster_blueprints/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getClusterBlueprint
+      summary: Get a cluster blueprint by ID
+      tags: [ClusterBlueprints]
+      responses:
+        "200":
+          description: Cluster blueprint
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: "#/components/schemas/ClusterBlueprintDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateClusterBlueprint
+      summary: Update a cluster blueprint
+      tags: [ClusterBlueprints]
+      requestBody:
+        required: true
+        content:
+          application/vnd.api+json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [type, attributes]
+                  properties:
+                    type: { type: string, enum: [cluster_blueprints] }
+                    attributes:
+                      $ref: "#/components/schemas/ClusterBlueprintAttributes"
+      responses:
+        "200":
+          description: Updated cluster blueprint
+          content:
+            application/vnd.api+json:
+              schema:
+                $ref: "#/components/schemas/ClusterBlueprintDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
   /templates:
     get:
       operationId: listTemplates

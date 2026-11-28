@@ -23,6 +23,7 @@ const clusterResourceType = "clusters"
 // Cluster is the API response shape for a cluster resource.
 type Cluster struct {
 	VclusterValues            json.RawMessage `json:"vcluster_values"`
+	ClusterBlueprintID        *string         `json:"cluster_blueprint_id"`
 	ID                        string          `json:"id"`
 	Name                      string          `json:"name"`
 	ClusterType               string          `json:"cluster_type"`
@@ -53,6 +54,7 @@ type Cluster struct {
 
 type clusterAttrs struct {
 	VclusterValues            json.RawMessage `json:"vcluster_values"`
+	ClusterBlueprintID        *string         `json:"cluster_blueprint_id"`
 	Name                      string          `json:"name"`
 	ClusterType               string          `json:"cluster_type"`
 	ParentClusterID           string          `json:"parent_cluster_id,omitempty"`
@@ -84,6 +86,7 @@ func clusterFromResource(r httpclient.Resource[clusterAttrs]) Cluster {
 	a := r.Attributes
 	return Cluster{
 		VclusterValues:            a.VclusterValues,
+		ClusterBlueprintID:        a.ClusterBlueprintID,
 		ID:                        r.ID,
 		Name:                      a.Name,
 		ClusterType:               a.ClusterType,
@@ -116,6 +119,7 @@ func clusterFromResource(r httpclient.Resource[clusterAttrs]) Cluster {
 // createClusterAttrs matches ClusterCreateRequest.data.attributes in the spec.
 type createClusterAttrs struct {
 	VclusterValues            json.RawMessage `json:"vcluster_values,omitempty"`
+	ClusterBlueprintID        string          `json:"cluster_blueprint_id,omitempty"`
 	ClusterType               string          `json:"cluster_type"`
 	Name                      string          `json:"name,omitempty"`
 	ParentClusterID           string          `json:"parent_cluster_id,omitempty"`
@@ -237,7 +241,8 @@ func newGetCmd() *cobra.Command {
 				return err
 			}
 			c := clusterFromResource(res.Resource)
-			cols := append(append([]output.Column{}, clusterCols...), output.Column{Header: "VCLUSTER VALUES"})
+			cols := append(append([]output.Column{}, clusterCols...),
+				output.Column{Header: "CLUSTER BLUEPRINT"}, output.Column{Header: "VCLUSTER VALUES"})
 			values := bytes.NewBuffer(nil)
 			if c.VclusterValues == nil {
 				c.VclusterValues = json.RawMessage("null")
@@ -245,13 +250,17 @@ func newGetCmd() *cobra.Command {
 			if err := json.Compact(values, c.VclusterValues); err != nil {
 				return err
 			}
-			return renderer.Render(cols, [][]string{append(clusterRow(c), values.String())}, httpclient.Envelope[Cluster]{Data: c})
+			blueprint := ""
+			if c.ClusterBlueprintID != nil {
+				blueprint = *c.ClusterBlueprintID
+			}
+			return renderer.Render(cols, [][]string{append(clusterRow(c), blueprint, values.String())}, httpclient.Envelope[Cluster]{Data: c})
 		},
 	}
 }
 
 func newCreateCmd() *cobra.Command {
-	var vclusterValues string
+	var vclusterValues, clusterBlueprintID string
 	var name, clusterType, parentClusterID string
 	var kubeconfig, gitopsRepoURL, k8sBaseHostname string
 	var kubeconfigExportNamespace, clusterIssuerName, ingressClassName string
@@ -269,6 +278,7 @@ func newCreateCmd() *cobra.Command {
 
 			body := jsonapi.Wrap(clusterResourceType, createClusterAttrs{
 				VclusterValues:            values,
+				ClusterBlueprintID:        clusterBlueprintID,
 				ClusterType:               clusterType,
 				Name:                      name,
 				ParentClusterID:           parentClusterID,
@@ -292,6 +302,7 @@ func newCreateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&name, "name", "", "Cluster name")
 	addVclusterValuesFlag(cmd, &vclusterValues)
+	cmd.Flags().StringVar(&clusterBlueprintID, "cluster-blueprint-id", "", "Cluster blueprint ID (virtual clusters only; the server rejects it for other types); omitted when not given")
 	cmd.Flags().StringVar(&clusterType, "cluster-type", "", "Cluster type (virtual|imported)")
 	flagmeta.MustEnum(cmd, "cluster-type", flagmeta.ClusterTypes)
 	cmd.Flags().StringVar(&parentClusterID, "parent-cluster-id", "", "Parent cluster ID (for virtual clusters)")

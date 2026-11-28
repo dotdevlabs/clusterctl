@@ -254,3 +254,34 @@ func TestAIMarkdownShowsAllowedValues(t *testing.T) {
 		t.Errorf("markdown missing allowed values for --cluster-type:\n%s", out)
 	}
 }
+
+func TestAIClusterBlueprints(t *testing.T) {
+	ref := aiReference(t)
+	for _, op := range []string{"list", "get", "create", "update"} {
+		if findCommand(ref.Commands, "cluster-blueprints", op) == nil {
+			t.Fatalf("cluster-blueprints %s missing from ai --json", op)
+		}
+	}
+	for _, op := range []string{"create", "update"} {
+		bt := findFlag(t, ref, "blueprint-type", "cluster-blueprints", op)
+		if !reflect.DeepEqual(bt.Enum, []string{"managed", "virtual"}) {
+			t.Errorf("%s blueprint-type enum = %v", op, bt.Enum)
+		}
+		for flag, typ := range map[string]string{"node-pools": "array", "addons": "array", "vcluster-default-values": "object"} {
+			f := findFlag(t, ref, flag, "cluster-blueprints", op)
+			var schema map[string]any
+			if err := json.Unmarshal(f.Schema, &schema); err != nil || schema["type"] != typ {
+				t.Errorf("%s --%s schema = %s", op, flag, f.Schema)
+			}
+		}
+		findFlag(t, ref, "default-for-virtual-clusters", "cluster-blueprints", op)
+	}
+	findFlag(t, ref, "clear-vcluster-default-values", "cluster-blueprints", "update")
+	findFlag(t, ref, "cluster-blueprint-id", "clusters", "create")
+	md := runAI(t, "ai")
+	for _, s := range []string{"cluster-blueprints", "--cluster-blueprint-id", "--vcluster-default-values", "--clear-vcluster-default-values"} {
+		if !strings.Contains(md, s) {
+			t.Errorf("markdown missing %q", s)
+		}
+	}
+}

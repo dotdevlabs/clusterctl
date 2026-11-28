@@ -20,6 +20,7 @@ import (
 	"github.com/dotdevlabs/ctlkit/pkg/output"
 
 	"github.com/dotdevlabs/clusterctl/cmd/auth"
+	"github.com/dotdevlabs/clusterctl/cmd/clusterblueprints"
 	"github.com/dotdevlabs/clusterctl/cmd/clusters"
 	"github.com/dotdevlabs/clusterctl/cmd/deployments"
 	"github.com/dotdevlabs/clusterctl/cmd/packages"
@@ -45,6 +46,7 @@ func buildRoot() *cobra.Command {
 		secrets.NewCommand(),
 		status.NewCommand(),
 		templates.NewCommand(),
+		clusterblueprints.NewCommand(),
 	)
 	return root
 }
@@ -106,6 +108,10 @@ var opCommandMap = map[string][]string{
 	"getTemplate":                    {"templates", "get"},
 	"createTemplate":                 {"templates", "create"},
 	"updateTemplate":                 {"templates", "update"},
+	"listClusterBlueprints":          {"cluster-blueprints", "list"},
+	"getClusterBlueprint":            {"cluster-blueprints", "get"},
+	"createClusterBlueprint":         {"cluster-blueprints", "create"},
+	"updateClusterBlueprint":         {"cluster-blueprints", "update"},
 }
 
 // connectorOps are intentionally excluded from CLI coverage (in-cluster connector, not operators).
@@ -474,5 +480,101 @@ func TestSecretsDeleteConformance(t *testing.T) {
 	}
 	if len(mt.calls) > 0 && !strings.Contains(mt.calls[0].URL.Path, "/secrets/s1") {
 		t.Errorf("expected /secrets/s1 in DELETE path, got: %s", mt.calls[0].URL.Path)
+	}
+}
+
+func TestClusterBlueprintContract(t *testing.T) {
+	data, err := os.ReadFile("../../docs/api_spec.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	object := func(parent map[string]any, key string) map[string]any {
+		t.Helper()
+		value, ok := parent[key].(map[string]any)
+		if !ok {
+			t.Fatalf("%s must be an object, got %T", key, parent[key])
+		}
+		return value
+	}
+	schemas := object(object(spec, "components"), "schemas")
+	attrs := object(object(schemas, "ClusterBlueprintAttributes"), "properties")
+	published := []string{"name", "description", "blueprint_type", "region", "node_pools", "addons",
+		"flux_controller_cpu_request", "default_for_virtual_clusters", "vcluster_default_values"}
+	for _, key := range published {
+		if _, ok := attrs[key]; !ok {
+			t.Errorf("ClusterBlueprintAttributes missing %s", key)
+		}
+	}
+	for _, name := range []string{"ClusterBlueprintResource", "ClusterBlueprintDocument", "ClusterBlueprintListDocument"} {
+		object(schemas, name)
+	}
+	for _, name := range []string{"ClusterAttributes", "ClusterCreateRequest"} {
+		schema := object(schemas, name)
+		if name != "ClusterAttributes" {
+			schema = object(object(object(object(schema, "properties"), "data"), "properties"), "attributes")
+		}
+		object(object(schema, "properties"), "cluster_blueprint_id")
+	}
+
+	// Round trip through the real commands: every published attribute is sent
+	// as given and rendered back.
+	resource := `{"type":"cluster_blueprints","id":"b1","attributes":{"name":"n","description":"d","blueprint_type":"virtual","region":"eu","node_pools":[{"a":1}],"addons":["x"],"flux_controller_cpu_request":"100m","default_for_virtual_clusters":true,"vcluster_default_values":{"k":{"v":[1]}}}}`
+	flagFor := map[string]string{
+		"name": "n", "description": "d", "blueprint-type": "virtual", "region": "eu",
+		"node-pools": `[{"a":1}]`, "addons": `["x"]`, "flux-controller-cpu-request": "100m",
+		"vcluster-default-values": `{"k":{"v":[1]}}`,
+	}
+	for _, operation := range []string{"create", "update", "get", "list"} {
+		t.Run(operation, func(t *testing.T) {
+			response := `{"data":` + resource + `}`
+			if operation == "list" {
+				response = `{"data":[` + resource + `]}`
+			}
+			mt := &conformanceMockTransport{responses: []conformanceMockResponse{{200, response}}}
+			var out, errOut strings.Builder
+			client := httpclient.NewWithTransport("https://example.com", "tok", &jsonapi.Transport{Wrapped: mt})
+			ctx := ctxutil.WithClient(context.Background(), client)
+			ctx = ctxutil.WithRenderer(ctx, output.New(true, "", &out, &errOut))
+			ctx = ctxutil.WithGlobalFlags(ctx, ctxutil.GlobalFlags{JSON: true})
+			cmd, _, err := buildRoot().Find([]string{"cluster-blueprints", operation})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.SetContext(ctx)
+			if operation == "create" || operation == "update" {
+				var flags []string
+				for k, v := range flagFor {
+					flags = append(flags, "--"+k, v)
+				}
+				flags = append(flags, "--default-for-virtual-clusters")
+				if err := cmd.ParseFlags(flags); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := cmd.RunE(cmd, []string{"b1"}); err != nil {
+				t.Fatal(err)
+			}
+			if operation == "create" || operation == "update" {
+				var body map[string]any
+				if err := json.NewDecoder(mt.calls[0].Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				sent := extractAttrs(t, body)
+				for _, key := range published {
+					if _, ok := sent[key]; !ok {
+						t.Errorf("request missing %s", key)
+					}
+				}
+			}
+			for _, key := range append([]string{"id"}, published...) {
+				if !strings.Contains(out.String(), `"`+key+`"`) {
+					t.Errorf("output missing %s: %s", key, out.String())
+				}
+			}
+		})
 	}
 }

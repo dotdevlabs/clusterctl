@@ -16,6 +16,8 @@ var (
 	// validate them; they are metadata for "clusterctl ai --json".
 	SourceTypes  = []string{"git", "oci", "helm"}
 	ScalingModes = []string{"fixed", "hpa"}
+	// BlueprintTypes are the cluster blueprint types of the ClusterControl API.
+	BlueprintTypes = []string{"managed", "virtual"}
 )
 
 // JSON schemas of JSON-valued flags. They describe the JSON value; flags that
@@ -23,6 +25,7 @@ var (
 const (
 	StringMapSchema = `{"type":"object","additionalProperties":{"type":"string"}}`
 	AnyMapSchema    = `{"type":"object"}`
+	AnyArraySchema  = `{"type":"array"}`
 
 	TolerationsSchema = `{"type":"array","items":{"type":"object","properties":{` +
 		`"key":{"type":"string"},"operator":{"type":"string"},` +
