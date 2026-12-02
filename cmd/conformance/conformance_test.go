@@ -578,3 +578,184 @@ func TestClusterBlueprintContract(t *testing.T) {
 		})
 	}
 }
+
+// contractSchemaProps returns the properties of a contract schema. The
+// contract copy lists some schemas under components.responses instead of
+// components.schemas, so both places are searched.
+func contractSchemaProps(t *testing.T, name string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile("../../docs/api_spec.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	components, ok := spec["components"].(map[string]any)
+	if !ok {
+		t.Fatal("components missing")
+	}
+	for _, group := range []string{"schemas", "responses"} {
+		g, _ := components[group].(map[string]any)
+		schema, ok := g[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		props, ok := schema["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s has no properties", name)
+		}
+		return props
+	}
+	t.Fatalf("schema %s not found", name)
+	return nil
+}
+
+// jsonTypeOf maps a decoded JSON value to its contract (OpenAPI) type.
+func jsonTypeOf(v any) string {
+	switch x := v.(type) {
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case []any:
+		return "array"
+	case float64:
+		if x == float64(int64(x)) {
+			return "integer"
+		}
+		return "number"
+	case nil:
+		return "null"
+	}
+	return "object"
+}
+
+func TestPackageUpdatePolicyContract(t *testing.T) {
+	props := contractSchemaProps(t, "PackageUpdatePolicyAttributes")
+	published := []string{"updatable_type", "updatable_id", "enabled", "scope", "allow_prerelease",
+		"min_release_age_hours", "check_cadence_hours", "maintenance_window_start", "maintenance_window_end",
+		"maintenance_window_days", "health_timeout_minutes", "auto_rollback", "security_auto_remediate",
+		"max_auto_update_attempts"}
+	if len(props) != len(published) {
+		t.Errorf("contract has %d attributes, test covers %d", len(props), len(published))
+	}
+	for _, key := range published {
+		if _, ok := props[key]; !ok {
+			t.Errorf("PackageUpdatePolicyAttributes missing %s", key)
+		}
+	}
+
+	resource := `{"type":"package_update_policies","id":"p1","links":{"self":"/api/v1/package_update_policies/p1"},"attributes":{` +
+		`"updatable_type":"Deployment","updatable_id":80,"enabled":true,"scope":"minor","allow_prerelease":false,` +
+		`"min_release_age_hours":24,"check_cadence_hours":6,"maintenance_window_start":"02:00","maintenance_window_end":"04:00",` +
+		`"maintenance_window_days":["mon","tue"],"health_timeout_minutes":15,"auto_rollback":true,` +
+		`"security_auto_remediate":false,"max_auto_update_attempts":2}}`
+	flags := []string{"--updatable-type", "Deployment", "--updatable-id", "80", "--enabled", "--scope", "minor",
+		"--allow-prerelease=false", "--min-release-age-hours", "24", "--check-cadence-hours", "6",
+		"--maintenance-window-start", "02:00", "--maintenance-window-end", "04:00",
+		"--maintenance-window-days", "mon,tue", "--health-timeout-minutes", "15", "--auto-rollback",
+		"--security-auto-remediate=false", "--max-auto-update-attempts", "2"}
+	for _, operation := range []string{"create", "update", "get", "list"} {
+		t.Run(operation, func(t *testing.T) {
+			single := `{"data":` + resource + `}`
+			responses := []conformanceMockResponse{{200, single}, {200, single}}
+			if operation == "list" {
+				responses = []conformanceMockResponse{{200, `{"data":[` + resource + `]}`}}
+			}
+			mt := &conformanceMockTransport{responses: responses}
+			var out, errOut strings.Builder
+			client := httpclient.NewWithTransport("https://example.com", "tok", &jsonapi.Transport{Wrapped: mt})
+			ctx := ctxutil.WithClient(context.Background(), client)
+			ctx = ctxutil.WithRenderer(ctx, output.New(true, "", &out, &errOut))
+			ctx = ctxutil.WithGlobalFlags(ctx, ctxutil.GlobalFlags{JSON: true})
+			cmd, _, err := buildRoot().Find([]string{"package-update-policies", operation})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.SetContext(ctx)
+			if operation == "create" || operation == "update" {
+				if err := cmd.ParseFlags(flags); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := cmd.RunE(cmd, []string{"p1"}); err != nil {
+				t.Fatal(err)
+			}
+			if operation == "create" || operation == "update" {
+				var body map[string]any
+				call := mt.calls[len(mt.calls)-1]
+				if err := json.NewDecoder(call.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				sent := extractAttrs(t, body)
+				for _, key := range published {
+					v, ok := sent[key]
+					if !ok {
+						t.Errorf("request missing %s", key)
+						continue
+					}
+					want, _ := props[key].(map[string]any)["type"].(string)
+					if got := jsonTypeOf(v); got != want {
+						t.Errorf("%s sent as %s, contract says %s", key, got, want)
+					}
+				}
+			}
+			for _, key := range append([]string{"id"}, published...) {
+				if !strings.Contains(out.String(), `"`+key+`"`) {
+					t.Errorf("output missing %s: %s", key, out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestPackageUpdatePreviewContract(t *testing.T) {
+	props := contractSchemaProps(t, "PackageUpdatePreviewAttributes")
+	published := []string{"effective_policy", "policy_source", "is_pinned", "is_auto_blocked", "pin",
+		"next_eligible_version", "current_version", "desired_package_version"}
+	if len(props) != len(published) {
+		t.Errorf("contract has %d attributes, test covers %d", len(props), len(published))
+	}
+	for _, key := range published {
+		if _, ok := props[key]; !ok {
+			t.Errorf("PackageUpdatePreviewAttributes missing %s", key)
+		}
+	}
+	pinProps := contractSchemaProps(t, "UpdatePinAttributes")
+	for _, key := range []string{"pinned_version", "reason", "pinned_by", "pinned_at"} {
+		if _, ok := pinProps[key]; !ok {
+			t.Errorf("UpdatePinAttributes missing %s", key)
+		}
+	}
+	resource := `{"data":{"type":"package_update_previews","id":"d1","attributes":{` +
+		`"effective_policy":{"scope":"minor"},"policy_source":"project","is_pinned":true,"is_auto_blocked":false,` +
+		`"pin":{"pinned_version":"1.2.0","reason":"hold","pinned_by":"ann","pinned_at":"2026-01-02T03:04:05Z"},` +
+		`"next_eligible_version":"1.3.0","current_version":"1.2.0","desired_package_version":"1.3.0"}}}`
+	for _, jsonMode := range []bool{true, false} {
+		mt := &conformanceMockTransport{responses: []conformanceMockResponse{{200, resource}}}
+		var out, errOut strings.Builder
+		client := httpclient.NewWithTransport("https://example.com", "tok", &jsonapi.Transport{Wrapped: mt})
+		ctx := ctxutil.WithClient(context.Background(), client)
+		ctx = ctxutil.WithRenderer(ctx, output.New(jsonMode, "", &out, &errOut))
+		ctx = ctxutil.WithGlobalFlags(ctx, ctxutil.GlobalFlags{JSON: jsonMode})
+		cmd, _, err := buildRoot().Find([]string{"deployments", "package-update", "get"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.SetContext(ctx)
+		if err := cmd.RunE(cmd, []string{"d1"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range published {
+			want := `"` + key + `"`
+			if !jsonMode {
+				want = strings.ToUpper(key)
+			}
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("json=%v: output missing %s: %s", jsonMode, key, out.String())
+			}
+		}
+	}
+}

@@ -2,9 +2,11 @@
 package deployments
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -231,6 +233,101 @@ type packageUpdateAttrs struct {
 	ToVersion    string `json:"to_version,omitempty"`
 	Status       string `json:"status,omitempty"`
 	CreatedAt    string `json:"created_at,omitempty"`
+}
+
+// PackageUpdatePreview is the output shape of "package-update get": the
+// PackageUpdatePreviewAttributes of the API contract plus the resource id. A
+// field the API does not return is null.
+type PackageUpdatePreview struct {
+	ID                    string          `json:"id"`
+	EffectivePolicy       json.RawMessage `json:"effective_policy"`
+	PolicySource          *string         `json:"policy_source"`
+	IsPinned              *bool           `json:"is_pinned"`
+	IsAutoBlocked         *bool           `json:"is_auto_blocked"`
+	Pin                   json.RawMessage `json:"pin"`
+	NextEligibleVersion   *string         `json:"next_eligible_version"`
+	CurrentVersion        *string         `json:"current_version"`
+	DesiredPackageVersion *string         `json:"desired_package_version"`
+}
+
+type packageUpdatePreviewAttrs struct {
+	EffectivePolicy       json.RawMessage `json:"effective_policy"`
+	PolicySource          *string         `json:"policy_source"`
+	IsPinned              *bool           `json:"is_pinned"`
+	IsAutoBlocked         *bool           `json:"is_auto_blocked"`
+	Pin                   json.RawMessage `json:"pin"`
+	NextEligibleVersion   *string         `json:"next_eligible_version"`
+	CurrentVersion        *string         `json:"current_version"`
+	DesiredPackageVersion *string         `json:"desired_package_version"`
+}
+
+// rawOrNull returns raw, or the JSON null when the API omitted the field, so
+// the JSON output always has the key.
+func rawOrNull(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage("null")
+	}
+	return raw
+}
+
+func compactJSON(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var b bytes.Buffer
+	if err := json.Compact(&b, raw); err != nil {
+		return string(raw)
+	}
+	return b.String()
+}
+
+func optStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func optBool(p *bool) string {
+	if p == nil {
+		return ""
+	}
+	return strconv.FormatBool(*p)
+}
+
+func previewFromResource(r httpclient.Resource[packageUpdatePreviewAttrs]) PackageUpdatePreview {
+	a := r.Attributes
+	return PackageUpdatePreview{
+		ID:                    r.ID,
+		EffectivePolicy:       rawOrNull(a.EffectivePolicy),
+		PolicySource:          a.PolicySource,
+		IsPinned:              a.IsPinned,
+		IsAutoBlocked:         a.IsAutoBlocked,
+		Pin:                   rawOrNull(a.Pin),
+		NextEligibleVersion:   a.NextEligibleVersion,
+		CurrentVersion:        a.CurrentVersion,
+		DesiredPackageVersion: a.DesiredPackageVersion,
+	}
+}
+
+var previewCols = []output.Column{
+	{Header: "ID"},
+	{Header: "POLICY_SOURCE"},
+	{Header: "IS_PINNED"},
+	{Header: "IS_AUTO_BLOCKED"},
+	{Header: "CURRENT_VERSION"},
+	{Header: "NEXT_ELIGIBLE_VERSION"},
+	{Header: "DESIRED_PACKAGE_VERSION"},
+	{Header: "PIN"},
+	{Header: "EFFECTIVE_POLICY"},
+}
+
+func previewRow(p PackageUpdatePreview) []string {
+	return []string{
+		p.ID, optStr(p.PolicySource), optBool(p.IsPinned), optBool(p.IsAutoBlocked),
+		optStr(p.CurrentVersion), optStr(p.NextEligibleVersion), optStr(p.DesiredPackageVersion),
+		compactJSON(p.Pin), compactJSON(p.EffectivePolicy),
+	}
 }
 
 // Rollout is the API response shape for a rollouts resource.
@@ -1028,25 +1125,20 @@ func newPackageUpdateCmd() *cobra.Command {
 
 	getCmd := &cobra.Command{
 		Use:   "get <deployment_id>",
-		Short: "Get the latest package update for a deployment",
-		Args:  cobra.ExactArgs(1),
+		Short: "Preview the package update of a deployment",
+		Long: "Show the package update preview of a deployment: the effective policy and its source,\n" +
+			"the pin state, the current version and the next eligible version.",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client := ctxutil.ClientFrom(cmd.Context())
 			renderer := ctxutil.RendererFrom(cmd.Context())
 			path := "/api/v1/deployments/" + url.PathEscape(args[0]) + "/package_update"
-			res, err := jsonapi.GetSingle[packageUpdateAttrs](cmd.Context(), client, path)
+			res, err := jsonapi.GetSingle[packageUpdatePreviewAttrs](cmd.Context(), client, path)
 			if err != nil {
 				return err
 			}
-			pu := PackageUpdate{
-				ID:           res.Resource.ID,
-				DeploymentID: res.Resource.Attributes.DeploymentID,
-				FromVersion:  res.Resource.Attributes.FromVersion,
-				ToVersion:    res.Resource.Attributes.ToVersion,
-				Status:       res.Resource.Attributes.Status,
-				CreatedAt:    res.Resource.Attributes.CreatedAt,
-			}
-			return renderer.Render(puCols, [][]string{{pu.ID, pu.DeploymentID, pu.FromVersion, pu.ToVersion, pu.Status}}, httpclient.Envelope[PackageUpdate]{Data: pu})
+			p := previewFromResource(res.Resource)
+			return renderer.Render(previewCols, [][]string{previewRow(p)}, httpclient.Envelope[PackageUpdatePreview]{Data: p})
 		},
 	}
 
