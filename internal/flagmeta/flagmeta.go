@@ -18,6 +18,10 @@ var (
 	ScalingModes = []string{"fixed", "hpa"}
 	// BlueprintTypes are the cluster blueprint types of the ClusterControl API.
 	BlueprintTypes = []string{"managed", "virtual"}
+	// UpdatableTypes and UpdateScopes are the closed value sets of a package
+	// update policy (PackageUpdatePolicyAttributes in docs/api_spec.yaml).
+	UpdatableTypes = []string{"Organization", "Project", "Deployment"}
+	UpdateScopes   = []string{"patch", "minor", "major"}
 )
 
 // JSON schemas of JSON-valued flags. They describe the JSON value; flags that

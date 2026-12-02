@@ -186,12 +186,13 @@ func aiWorkflows() []airef.Workflow {
 		},
 		{
 			Name:        "Review and manage package update policies",
-			Description: "List, create, and update package update policies to control automatic update behavior.",
+			Description: "List, create, and update package update policies of an organization, project or deployment; preview a deployment's effective policy and next eligible version.",
 			Steps: []string{
 				"clusterctl package-update-policies list",
-				"clusterctl package-update-policies create --deployment-id <deployment-id> --max-attempts 3",
+				"clusterctl package-update-policies create --updatable-type Deployment --updatable-id <deployment-id> --enabled --scope minor --max-auto-update-attempts 3",
 				"clusterctl package-update-policies get <policy-id>",
-				"clusterctl package-update-policies update <policy-id> --is-blocked",
+				"clusterctl package-update-policies update <policy-id> --enabled=false",
+				"clusterctl deployments package-update get <deployment-id>",
 			},
 		},
 		{

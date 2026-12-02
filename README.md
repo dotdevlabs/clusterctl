@@ -214,17 +214,22 @@ The `list` and `get` responses include `inputs` (typed input definitions) and `m
 
 ### package-update-policies
 
-Package update policies control automatic update behavior per deployment.
+Package update policies control automatic package updates for an organization, a project or a deployment.
 
 ```bash
 clusterctl package-update-policies list
-clusterctl package-update-policies create --deployment-id <id> \
-  [--package-id <id>] [--max-attempts <n>] [--is-blocked]
+clusterctl package-update-policies create --updatable-type <Organization|Project|Deployment> --updatable-id <id> \
+  [--enabled[=false]] [--scope <patch|minor|major>] [--allow-prerelease[=false]] \
+  [--min-release-age-hours <n>] [--check-cadence-hours <n>] \
+  [--maintenance-window-start <HH:MM>] [--maintenance-window-end <HH:MM>] \
+  [--maintenance-window-days <day,day>] [--health-timeout-minutes <n>] \
+  [--auto-rollback[=false]] [--security-auto-remediate[=false]] [--max-auto-update-attempts <n>]
 clusterctl package-update-policies get <id>
-clusterctl package-update-policies update <id> \
-  [--deployment-id <id>] [--package-id <id>] [--max-attempts <n>] [--is-blocked]
+clusterctl package-update-policies update <id> [any of the options above]
 clusterctl package-update-policies delete <id>
 ```
+
+Each option is the kebab-case name of an attribute of the API contract and is sent with that name and type. `update` sends only the options you give and needs at least one. `--updatable-type` and `--scope` accept only the values listed; any other value is rejected before a request is sent. An empty `--maintenance-window-start` or `--maintenance-window-end` clears that value. `list`, `get`, `create` and `update` show every attribute, in table and `--json` output (an attribute the API does not return is `null`).
 
 ### deployments
 
@@ -292,7 +297,7 @@ clusterctl deployments unpin <deployment_id>
 #### deployments package-update
 
 ```bash
-clusterctl deployments package-update get <deployment_id>    # get latest package update record
+clusterctl deployments package-update get <deployment_id>    # preview: effective policy and its source, pin state, current and next eligible version
 clusterctl deployments package-update apply <deployment_id>  # apply a pending package update
 ```
 

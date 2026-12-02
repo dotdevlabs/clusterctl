@@ -83,3 +83,67 @@ func TestContractEnumErrors(t *testing.T) {
 		}
 	}
 }
+
+// schemaEnum returns the enum of <schema>.properties.<prop>. The contract copy
+// lists some schemas under components.responses instead of components.schemas,
+// so both places are searched.
+func schemaEnum(doc map[string]any, schema, prop string) ([]string, error) {
+	var node any
+	var err error
+	for _, group := range []string{"schemas", "responses"} {
+		node, err = walk(doc, "components", group, schema, "properties", prop, "enum")
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s.%s: %w", schema, prop, err)
+	}
+	list, ok := node.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s.%s: enum missing or not a list", schema, prop)
+	}
+	out := make([]string, 0, len(list))
+	for _, v := range list {
+		s, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s.%s: non-string enum value %v", schema, prop, v)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func walk(doc map[string]any, path ...string) (any, error) {
+	node := any(doc)
+	for _, k := range path {
+		m, ok := node.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("path segment %q not found", k)
+		}
+		node = m[k]
+	}
+	if node == nil {
+		return nil, fmt.Errorf("path not found")
+	}
+	return node, nil
+}
+
+func TestPackageUpdatePolicyEnumsMatchSchema(t *testing.T) {
+	doc := loadSpec(t)
+	for prop, want := range map[string][]string{
+		"updatable_type": UpdatableTypes,
+		"scope":          UpdateScopes,
+	} {
+		got, err := schemaEnum(doc, "PackageUpdatePolicyAttributes", prop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: contract %v, flagmeta %v", prop, got, want)
+		}
+	}
+	if _, err := schemaEnum(map[string]any{}, "S", "p"); err == nil {
+		t.Error("expected error for missing schema")
+	}
+}

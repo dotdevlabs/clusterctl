@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1082,25 +1083,83 @@ func TestUnpin_ErrorResponse(t *testing.T) {
 	}
 }
 
-func TestPackageUpdateGet(t *testing.T) {
-	mt := &mockTransport{responses: []mockResponse{
-		{200, `{"data":{"type":"package_updates","id":"pu1","attributes":{"deployment_id":"d1","from_version":"1.0.0","to_version":"1.1.0","status":"pending"}}}`},
-	}}
-	ctx, out := buildCtx(t, mt, true)
-	parent := deployments.NewCommand()
-	sub, _, err := parent.Find([]string{"package-update", "get"})
+const previewPinned = `{"data":{"type":"package_update_previews","id":"d1","attributes":{` +
+	`"effective_policy":{"scope":"minor","enabled":true},"policy_source":"project","is_pinned":true,"is_auto_blocked":false,` +
+	`"pin":{"pinned_version":"1.2.0","reason":null,"pinned_by":"ann","pinned_at":"2026-01-02T03:04:05Z"},` +
+	`"next_eligible_version":"1.3.0","current_version":"1.2.0","desired_package_version":"1.3.0"}}}`
+
+const previewUnpinned = `{"data":{"type":"package_update_previews","id":"d2","attributes":{` +
+	`"effective_policy":{"scope":"patch"},"policy_source":"default","is_pinned":false,"is_auto_blocked":false,` +
+	`"pin":null,"next_eligible_version":null,"current_version":"2.0.0","desired_package_version":null}}}`
+
+func TestPackageUpdateGet_JSON(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       map[string]any
+	}{
+		{"pinned", previewPinned, map[string]any{
+			"id": "d1", "effective_policy": map[string]any{"scope": "minor", "enabled": true},
+			"policy_source": "project", "is_pinned": true, "is_auto_blocked": false,
+			"pin":                   map[string]any{"pinned_version": "1.2.0", "reason": nil, "pinned_by": "ann", "pinned_at": "2026-01-02T03:04:05Z"},
+			"next_eligible_version": "1.3.0", "current_version": "1.2.0", "desired_package_version": "1.3.0",
+		}},
+		{"unpinned", previewUnpinned, map[string]any{
+			"id": "d2", "effective_policy": map[string]any{"scope": "patch"},
+			"policy_source": "default", "is_pinned": false, "is_auto_blocked": false, "pin": nil,
+			"next_eligible_version": nil, "current_version": "2.0.0", "desired_package_version": nil,
+		}},
+	}
+	for _, c := range cases {
+		mt := &mockTransport{responses: []mockResponse{{200, c.body}}}
+		ctx, out := buildCtx(t, mt, true)
+		sub, _, err := deployments.NewCommand().Find([]string{"package-update", "get"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub.SetContext(ctx)
+		if err := sub.RunE(sub, []string{"d1"}); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !strings.Contains(mt.calls[0].URL.Path, "/deployments/d1/package_update") {
+			t.Errorf("unexpected path: %s", mt.calls[0].URL.Path)
+		}
+		var env struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+			t.Fatalf("%s: %v: %s", c.name, err, out.String())
+		}
+		if !reflect.DeepEqual(env.Data, c.want) {
+			t.Errorf("%s data\n got %v\nwant %v", c.name, env.Data, c.want)
+		}
+	}
+}
+
+func TestPackageUpdateGet_Table(t *testing.T) {
+	headers := []string{"ID", "POLICY_SOURCE", "IS_PINNED", "IS_AUTO_BLOCKED", "CURRENT_VERSION",
+		"NEXT_ELIGIBLE_VERSION", "DESIRED_PACKAGE_VERSION", "PIN", "EFFECTIVE_POLICY"}
+	mt := &mockTransport{responses: []mockResponse{{200, previewPinned}}}
+	ctx, out := buildCtx(t, mt, false)
+	sub, _, err := deployments.NewCommand().Find([]string{"package-update", "get"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sub.SetContext(ctx)
 	if err := sub.RunE(sub, []string{"d1"}); err != nil {
-		t.Fatalf("package-update get: %v", err)
+		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "pu1") {
-		t.Errorf("expected pu1 in output, got: %s", out.String())
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("output %q", out.String())
 	}
-	if !strings.Contains(mt.calls[0].URL.Path, "/deployments/d1/package_update") {
-		t.Errorf("unexpected path: %s", mt.calls[0].URL.Path)
+	if got := strings.Fields(lines[0]); !reflect.DeepEqual(got, headers) {
+		t.Errorf("headers got %v want %v", got, headers)
+	}
+	want := []string{"d1", "project", "true", "false", "1.2.0", "1.3.0", "1.3.0",
+		`{"pinned_version":"1.2.0","reason":null,"pinned_by":"ann","pinned_at":"2026-01-02T03:04:05Z"}`,
+		`{"scope":"minor","enabled":true}`}
+	if got := strings.Fields(lines[2]); !reflect.DeepEqual(got, want) {
+		t.Errorf("values got %v want %v", got, want)
 	}
 }
 
